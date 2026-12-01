@@ -6462,5 +6462,46 @@
   };
 })();
 </script>
+    <!-- ProdFlow Total Raw Stock Value (Raw Materials + Printed Bags) Add-on -->
+<script>
+(function () {
+  const origRenderHome = window.renderHome;
+  if (typeof origRenderHome !== 'function') return;
+
+  window.renderHome = function () {
+    origRenderHome();
+
+    const kpiGrid = document.getElementById('home-kpi-grid');
+    if (!kpiGrid || !kpiGrid.children[2]) return;
+
+    const rawMaterialsValue = (state.materials || []).reduce(
+      (sum, m) => sum + (num(m.stock, 0) * num(m.cost, 0)),
+      0
+    );
+
+    let printedBagsValue = 0;
+    let totalEmptyPrintedBags = 0;
+
+    (state.products || []).forEach(prod => {
+      SKU_SIZES.forEach(sz => {
+        const bag = prod.bags?.[sz];
+        const qty = num(bag?.stock, 0);
+        totalEmptyPrintedBags += qty;
+        printedBagsValue += qty * num(bag?.cost, 0);
+      });
+    });
+
+    const totalRawStockValue = rawMaterialsValue + printedBagsValue;
+
+    kpiGrid.children[2].innerHTML = `
+      <div class="text-[11px] font-extrabold uppercase tracking-wider text-stone-400">Total Raw Stock Value</div>
+      <div class="text-lg sm:text-xl font-black text-stone-900 mt-1 tabular-nums">${formatMoney(totalRawStockValue)}</div>
+      <div class="text-[11px] font-bold text-stone-500 mt-1">
+        Materials: ${formatMoney(rawMaterialsValue)} · Bags: ${formatMoney(printedBagsValue)} (${totalEmptyPrintedBags.toLocaleString()})
+      </div>
+    `;
+  };
+})();
+</script>
 </body>
 </html>
