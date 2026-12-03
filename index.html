@@ -6503,5 +6503,450 @@
   };
 })();
 </script>
+    <!-- ProdFlow Unified Spouse Account (Cash Credit + Goods Transfer Reconciliation) -->
+<div id="spouse-credit-modal" class="fixed inset-0 z-50 hidden modal-backdrop bg-stone-950/50 items-center justify-center p-3 sm:p-4">
+  <div class="bg-white rounded-3xl border border-stone-200 w-full max-w-md max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+    <div class="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-amber-50/80">
+      <div>
+        <h3 id="spouse-modal-title" class="text-base font-black text-stone-900">Spouse Account Entry</h3>
+        <p id="spouse-modal-subtitle" class="text-xs text-stone-500">Reconcile cash credit, goods transfers &amp; repayments</p>
+      </div>
+      <button type="button" onclick="closeSpouseCreditModal()" class="w-9 h-9 rounded-full bg-white border border-stone-200 text-stone-500 hover:text-stone-800 flex items-center justify-center">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+
+    <form id="spouse-credit-form" onsubmit="submitSpouseCredit(event)" class="p-5 overflow-y-auto space-y-4">
+      <!-- Mode Switcher -->
+      <div class="grid grid-cols-3 gap-1.5 bg-stone-100 p-1 rounded-2xl border border-stone-200/80">
+        <button type="button" data-smode="credit" onclick="setSpouseModalMode('credit')" class="spouse-mode-btn py-2 rounded-xl text-xs font-extrabold">Cash Credit</button>
+        <button type="button" data-smode="goods" onclick="setSpouseModalMode('goods')" class="spouse-mode-btn py-2 rounded-xl text-xs font-extrabold">Goods Transfer</button>
+        <button type="button" data-smode="repayment" onclick="setSpouseModalMode('repayment')" class="spouse-mode-btn py-2 rounded-xl text-xs font-extrabold">Repayment</button>
+      </div>
+      <input type="hidden" id="spouse-tx-type" value="credit">
+
+      <div class="p-3 rounded-2xl bg-stone-50 border border-stone-200 flex items-center justify-between text-xs">
+        <span class="font-bold text-stone-600">Combined Balance Owed</span>
+        <span id="spouse-modal-balance" class="text-sm font-black text-amber-800 tabular-nums">KES 0</span>
+      </div>
+
+      <!-- Goods Transfer Fields -->
+      <div id="spouse-goods-fields" class="hidden space-y-3 p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-200/80">
+        <div>
+          <label class="block text-xs font-extrabold text-stone-700 mb-1">Feed Product *</label>
+          <select id="spouse-goods-product" onchange="updateSpouseGoodsPreview()" class="w-full px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-bold text-stone-800"></select>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block text-[11px] font-extrabold text-stone-700 mb-1">Bag Size</label>
+            <select id="spouse-goods-sku" onchange="updateSpouseGoodsPreview()" class="w-full px-2.5 py-2 rounded-xl border border-stone-200 bg-white text-xs font-bold">
+              <option value="5">5kg</option>
+              <option value="10">10kg</option>
+              <option value="20" selected>20kg</option>
+              <option value="50">50kg</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-extrabold text-stone-700 mb-1">Qty (Bags)</label>
+            <input id="spouse-goods-qty" type="number" min="1" step="1" value="1" oninput="updateSpouseGoodsPreview()" class="w-full px-2.5 py-2 rounded-xl border border-stone-200 bg-white text-xs font-black text-center tabular-nums">
+          </div>
+          <div>
+            <label class="block text-[11px] font-extrabold text-stone-700 mb-1">Value / Bag</label>
+            <input id="spouse-goods-price" type="number" min="0" step="any" value="0" oninput="updateSpouseGoodsTotal()" class="w-full px-2.5 py-2 rounded-xl border border-stone-200 bg-white text-xs font-black tabular-nums">
+          </div>
+        </div>
+        <div class="flex items-center justify-between text-[11px] font-bold">
+          <span id="spouse-goods-avail" class="text-emerald-800">0 bags in stock</span>
+          <span id="spouse-goods-cogs-hint" class="text-stone-500">COGS: —</span>
+        </div>
+      </div>
+
+      <!-- Amount -->
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label id="spouse-amount-label" class="text-xs font-extrabold text-stone-700">Amount *</label>
+          <button type="button" id="spouse-pay-full-btn" onclick="fillFullSpouseRepayment()" class="hidden text-[11px] font-extrabold text-emerald-700 hover:underline">Pay Full Balance</button>
+        </div>
+        <input id="spouse-tx-amount" type="number" min="0.01" step="any" required placeholder="e.g. 5000" class="w-full px-3.5 py-2 rounded-xl border border-stone-200 text-sm font-black tabular-nums">
+      </div>
+
+      <!-- Method & Ref (Cash Credit / Repayment) -->
+      <div id="spouse-method-row" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-extrabold text-stone-700 mb-1">Method</label>
+          <select id="spouse-tx-method" class="w-full px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-bold text-stone-800">
+            <option value="Cash">Cash</option>
+            <option value="M-Pesa">M-Pesa</option>
+            <option value="Bank">Bank</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold text-stone-700 mb-1">Reference (Optional)</label>
+          <input id="spouse-tx-ref" type="text" placeholder="e.g. M-Pesa Ref" class="w-full px-3 py-2 rounded-xl border border-stone-200 text-xs font-semibold">
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-extrabold text-stone-700 mb-1">Purpose / Notes</label>
+        <input id="spouse-tx-notes" type="text" placeholder="e.g. Shop stock transfer / Household advance" class="w-full px-3.5 py-2 rounded-xl border border-stone-200 text-xs font-semibold">
+      </div>
+
+      <div class="pt-2 flex items-center justify-end gap-2 border-t border-stone-100">
+        <button type="button" onclick="closeSpouseCreditModal()" class="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-bold text-stone-700">Cancel</button>
+        <button type="submit" id="spouse-tx-submit-btn" class="tactile-btn px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black">Save Entry</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+(function () {
+  const origNormalizeState = window.normalizeState;
+  window.normalizeState = function (raw) {
+    const base = typeof origNormalizeState === 'function' ? origNormalizeState(raw) : (raw || {});
+    base.spouseCredits = Array.isArray(raw?.spouseCredits)
+      ? raw.spouseCredits.filter(x => x && typeof x === 'object')
+      : [];
+    return base;
+  };
+
+  if (!Array.isArray(state.spouseCredits)) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY_V4) || '{}');
+      state.spouseCredits = Array.isArray(saved.spouseCredits) ? saved.spouseCredits : [];
+    } catch (e) {
+      state.spouseCredits = [];
+    }
+  }
+
+  window.getSpouseCreditStats = function () {
+    const list = Array.isArray(state.spouseCredits) ? state.spouseCredits : [];
+    let cashGiven = 0;
+    let goodsGiven = 0;
+    let repaid = 0;
+    list.forEach(tx => {
+      if (tx.type === 'repayment') repaid += num(tx.amount, 0);
+      else if (tx.type === 'goods') goodsGiven += num(tx.amount, 0);
+      else cashGiven += num(tx.amount, 0);
+    });
+    const totalGiven = cashGiven + goodsGiven;
+    return {
+      cashGiven,
+      goodsGiven,
+      totalGiven,
+      repaid,
+      balance: Math.max(0, totalGiven - repaid),
+      count: list.length
+    };
+  };
+
+  window.setSpouseModalMode = function (mode) {
+    document.getElementById('spouse-tx-type').value = mode;
+    const isGoods = mode === 'goods';
+    const isRepay = mode === 'repayment';
+    const st = getSpouseCreditStats();
+
+    document.querySelectorAll('.spouse-mode-btn').forEach(btn => {
+      const active = btn.dataset.smode === mode;
+      btn.className = `spouse-mode-btn py-2 rounded-xl text-xs font-extrabold transition-all ${
+        active ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500 hover:text-stone-800'
+      }`;
+    });
+
+    document.getElementById('spouse-goods-fields').classList.toggle('hidden', !isGoods);
+    document.getElementById('spouse-method-row').classList.toggle('hidden', isGoods);
+    document.getElementById('spouse-pay-full-btn').classList.toggle('hidden', !isRepay || st.balance <= 0);
+    document.getElementById('spouse-amount-label').textContent = isGoods ? 'Total Transfer Value *' : 'Amount *';
+
+    const submitBtn = document.getElementById('spouse-tx-submit-btn');
+    if (isGoods) {
+      submitBtn.textContent = 'Transfer Goods & Add to Balance';
+      submitBtn.className = 'tactile-btn px-5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-black';
+      populateSpouseGoodsSelect();
+      updateSpouseGoodsPreview();
+    } else if (isRepay) {
+      submitBtn.textContent = 'Save Repayment';
+      submitBtn.className = 'tactile-btn px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black';
+      document.getElementById('spouse-tx-amount').value = st.balance > 0 ? String(parseFloat(st.balance.toFixed(2))) : '';
+    } else {
+      submitBtn.textContent = 'Save Cash Credit';
+      submitBtn.className = 'tactile-btn px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black';
+      document.getElementById('spouse-tx-amount').value = '';
+    }
+  };
+
+  function populateSpouseGoodsSelect() {
+    const sel = document.getElementById('spouse-goods-product');
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = (state.products || []).length === 0
+      ? '<option value="">No products available</option>'
+      : state.products.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
+    if (prev && state.products.some(p => p.id === prev)) sel.value = prev;
+  }
+
+  window.updateSpouseGoodsPreview = function () {
+    const prod = getProductById(document.getElementById('spouse-goods-product')?.value || '');
+    const sku = Number(document.getElementById('spouse-goods-sku')?.value || 20);
+    const avail = num(prod?.skuStock?.[sku], 0);
+    const cogs = prod ? getSkuBagCost(prod, sku) : 0;
+
+    document.getElementById('spouse-goods-avail').textContent = `${avail} bags (${sku}kg) in stock`;
+    document.getElementById('spouse-goods-cogs-hint').textContent = `COGS: ${formatMoney(cogs)}/bag`;
+    document.getElementById('spouse-goods-price').value = cogs > 0 ? String(parseFloat(cogs.toFixed(2))) : '0';
+    updateSpouseGoodsTotal();
+  };
+
+  window.updateSpouseGoodsTotal = function () {
+    const qty = Math.max(0, Math.round(num(document.getElementById('spouse-goods-qty')?.value, 0)));
+    const price = Math.max(0, num(document.getElementById('spouse-goods-price')?.value, 0));
+    document.getElementById('spouse-tx-amount').value = qty * price > 0 ? String(parseFloat((qty * price).toFixed(2))) : '';
+  };
+
+  window.openSpouseCreditModal = function (mode = 'credit') {
+    const st = getSpouseCreditStats();
+    document.getElementById('spouse-credit-form').reset();
+    document.getElementById('spouse-modal-balance').textContent = formatMoney(st.balance);
+    setSpouseModalMode(mode);
+    const modal = document.getElementById('spouse-credit-modal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  };
+
+  window.closeSpouseCreditModal = function () {
+    const modal = document.getElementById('spouse-credit-modal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  };
+
+  window.fillFullSpouseRepayment = function () {
+    const st = getSpouseCreditStats();
+    document.getElementById('spouse-tx-amount').value = String(parseFloat(st.balance.toFixed(2)));
+  };
+
+  window.submitSpouseCredit = function (e) {
+    e.preventDefault();
+    const type = document.getElementById('spouse-tx-type').value;
+    const amount = Math.max(0, num(document.getElementById('spouse-tx-amount').value, 0));
+    if (amount <= 0) {
+      showToast('Enter a valid amount greater than 0');
+      return;
+    }
+
+    if (!Array.isArray(state.spouseCredits)) state.spouseCredits = [];
+    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const notes = document.getElementById('spouse-tx-notes').value.trim();
+
+    if (type === 'goods') {
+      const prod = getProductById(document.getElementById('spouse-goods-product').value);
+      const sku = Number(document.getElementById('spouse-goods-sku').value || 20);
+      const qty = Math.max(0, Math.round(num(document.getElementById('spouse-goods-qty').value, 0)));
+      const unitValue = Math.max(0, num(document.getElementById('spouse-goods-price').value, 0));
+      const avail = num(prod?.skuStock?.[sku], 0);
+
+      if (!prod || qty <= 0 || qty > avail) {
+        showToast(`Check available ${sku}kg stock (${avail} bags left)`);
+        return;
+      }
+
+      prod.skuStock[sku] = Math.max(0, avail - qty);
+      state.spouseCredits.push({
+        id: 'sgds-' + Date.now().toString().slice(-6),
+        date: nowStr,
+        type: 'goods',
+        productId: prod.id,
+        productName: prod.name,
+        sku,
+        qty,
+        unitValue,
+        amount,
+        method: 'Goods Transfer',
+        reference: `${prod.name} (${sku}kg × ${qty})`,
+        notes
+      });
+      showToast(`Transferred ${qty} × ${sku}kg ${prod.name} to spouse account`);
+    } else {
+      state.spouseCredits.push({
+        id: (type === 'repayment' ? 'spay-' : 'scrd-') + Date.now().toString().slice(-6),
+        date: nowStr,
+        type: type === 'repayment' ? 'repayment' : 'credit',
+        amount,
+        method: document.getElementById('spouse-tx-method').value || 'Cash',
+        reference: document.getElementById('spouse-tx-ref').value.trim(),
+        notes
+      });
+      showToast(type === 'repayment'
+        ? `Recorded ${formatMoney(amount)} spouse repayment`
+        : `Recorded ${formatMoney(amount)} cash credit to spouse`);
+    }
+
+    saveState();
+    renderAll();
+    closeSpouseCreditModal();
+  };
+
+  window.deleteSpouseCreditTx = function (txId) {
+    const tx = (state.spouseCredits || []).find(x => x.id === txId);
+    if (!tx) return;
+    const isGoods = tx.type === 'goods';
+    const msg = isGoods
+      ? `Undo goods transfer of ${tx.qty} × ${tx.sku}kg ${tx.productName} (${formatMoney(tx.amount)})? Bags will be returned to finished SKU stock.`
+      : `Remove this ${tx.type === 'repayment' ? 'repayment' : 'cash credit'} of ${formatMoney(tx.amount)} from ${tx.date}?`;
+
+    openConfirmDialog('Undo Spouse Account Entry', msg, function () {
+      if (isGoods && tx.productId && tx.sku && tx.qty > 0) {
+        const prod = getProductById(tx.productId);
+        if (prod && prod.skuStock) {
+          prod.skuStock[tx.sku] = Math.max(0, Math.round(num(prod.skuStock[tx.sku], 0) + num(tx.qty, 0)));
+        }
+      }
+      state.spouseCredits = (state.spouseCredits || []).filter(x => x.id !== txId);
+      saveState();
+      renderAll();
+      showToast(isGoods ? 'Undid goods transfer & restored stock' : 'Removed spouse account entry');
+    });
+  };
+
+  function injectSpouseCreditUI() {
+    const homeActions = document.querySelector('#tab-home .flex.flex-wrap.items-center.gap-2');
+    if (homeActions && !document.getElementById('home-spouse-credit-btn')) {
+      const btn = document.createElement('button');
+      btn.id = 'home-spouse-credit-btn';
+      btn.type = 'button';
+      btn.onclick = () => openSpouseCreditModal('credit');
+      btn.className = 'tactile-btn px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold inline-flex items-center gap-1.5';
+      btn.innerHTML = '<i class="fa-solid fa-hand-holding-dollar text-amber-600"></i><span>Spouse Account</span>';
+      homeActions.prepend(btn);
+    }
+
+    const logTabsBar = document.querySelector('#tab-sell-logs .inline-flex.rounded-2xl.bg-stone-100');
+    if (logTabsBar && !document.getElementById('spouse-credit-subtab-btn')) {
+      const tabBtn = document.createElement('button');
+      tabBtn.id = 'spouse-credit-subtab-btn';
+      tabBtn.type = 'button';
+      tabBtn.dataset.logtab = 'spouse-credit';
+      tabBtn.onclick = () => switchLogTab('spouse-credit');
+      tabBtn.className = 'log-subtab px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all inline-flex items-center gap-1.5 text-stone-600';
+      tabBtn.innerHTML = '<span>Spouse Account</span><span id="spouse-credit-tab-badge" class="hidden px-1.5 py-0.2 rounded-full text-[10px] bg-amber-600 text-white"></span>';
+      logTabsBar.appendChild(tabBtn);
+    }
+  }
+
+  function updateSpouseCreditBadge() {
+    const badge = document.getElementById('spouse-credit-tab-badge');
+    if (!badge) return;
+    const st = getSpouseCreditStats();
+    badge.textContent = formatMoney(st.balance);
+    badge.classList.toggle('hidden', st.balance <= 0);
+  }
+
+  const prevRenderLogs = window.renderLogsContent;
+  window.renderLogsContent = function () {
+    updateSpouseCreditBadge();
+    if (typeof activeLogTab !== 'undefined' && activeLogTab === 'spouse-credit') {
+      if (typeof switchLogTabStyleOnly === 'function') switchLogTabStyleOnly();
+      const q = (document.getElementById('logs-search-input')?.value || '').trim().toLowerCase();
+      const container = document.getElementById('logs-content-container');
+      const st = getSpouseCreditStats();
+      const rows = [...(state.spouseCredits || [])].reverse().filter(tx =>
+        !q || `${tx.id} ${tx.type} ${tx.method} ${tx.reference} ${tx.notes} ${tx.productName || ''}`.toLowerCase().includes(q)
+      );
+
+      const summaryBar = `
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80">
+          <div class="flex flex-wrap items-center gap-4 text-xs">
+            <div><span class="text-stone-600 font-semibold">Cash Credit:</span> <span class="font-black text-stone-900 tabular-nums">${formatMoney(st.cashGiven)}</span></div>
+            <div><span class="text-stone-600 font-semibold">Goods Transferred:</span> <span class="font-black text-stone-900 tabular-nums">${formatMoney(st.goodsGiven)}</span></div>
+            <div><span class="text-stone-600 font-semibold">Repaid:</span> <span class="font-black text-emerald-700 tabular-nums">${formatMoney(st.repaid)}</span></div>
+            <div><span class="text-stone-600 font-semibold">Net Balance Owed:</span> <span class="font-black ${st.balance > 0 ? 'text-rose-700' : 'text-emerald-700'} tabular-nums">${formatMoney(st.balance)}</span></div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            ${st.balance > 0 ? `<button type="button" onclick="openSpouseCreditModal('repayment')" class="tactile-btn px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"><i class="fa-solid fa-money-bill-transfer"></i><span>Repay</span></button>` : ''}
+            <button type="button" onclick="openSpouseCreditModal('goods')" class="tactile-btn px-3 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5"><i class="fa-solid fa-boxes-stacked"></i><span>+ Goods Transfer</span></button>
+            <button type="button" onclick="openSpouseCreditModal('credit')" class="tactile-btn px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"><i class="fa-solid fa-hand-holding-dollar"></i><span>+ Cash Credit</span></button>
+          </div>
+        </div>
+      `;
+
+      if (rows.length === 0) {
+        container.innerHTML = summaryBar + '<p class="text-xs text-stone-400 italic py-6 text-center">No spouse cash credit or goods transfers recorded yet.</p>';
+        return;
+      }
+
+      container.innerHTML = summaryBar + `
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="border-b border-stone-200 text-[11px] font-extrabold text-stone-500 uppercase">
+              <th class="py-2.5 px-3">Date</th>
+              <th class="py-2.5 px-3">Type</th>
+              <th class="py-2.5 px-3">Details / Method</th>
+              <th class="py-2.5 px-3">Notes</th>
+              <th class="py-2.5 px-3 text-right">Amount</th>
+              <th class="py-2.5 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-stone-100">
+            ${rows.map(tx => {
+              const isRepay = tx.type === 'repayment';
+              const isGoods = tx.type === 'goods';
+              const badgeCls = isRepay
+                ? 'bg-emerald-100 text-emerald-800'
+                : (isGoods ? 'bg-stone-200 text-stone-800' : 'bg-amber-100 text-amber-900');
+              const typeLabel = isRepay ? 'Repayment' : (isGoods ? 'Goods Transfer' : 'Cash Credit');
+              const details = isGoods
+                ? `${escapeHtml(tx.productName || 'Product')} (${tx.sku}kg × ${tx.qty})`
+                : `${escapeHtml(tx.method || 'Cash')}${tx.reference ? ' · ' + escapeHtml(tx.reference) : ''}`;
+              return `
+                <tr class="hover:bg-stone-50/70">
+                  <td class="py-2.5 px-3 text-stone-500 font-semibold whitespace-nowrap">${escapeHtml(tx.date)}</td>
+                  <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${badgeCls}">${typeLabel}</span></td>
+                  <td class="py-2.5 px-3 font-bold text-stone-800">${details}</td>
+                  <td class="py-2.5 px-3 text-stone-600">${escapeHtml(tx.notes || '—')}</td>
+                  <td class="py-2.5 px-3 text-right font-black tabular-nums ${isRepay ? 'text-emerald-700' : 'text-rose-700'}">
+                    ${isRepay ? '-' : '+'}${formatMoney(tx.amount)}
+                  </td>
+                  <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                    <button type="button" onclick="deleteSpouseCreditTx('${escapeHtml(tx.id)}')" class="tactile-btn px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold inline-flex items-center gap-1">
+                      <i class="fa-solid fa-rotate-left"></i> Undo
+                    </button>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      `;
+      return;
+    }
+    if (typeof prevRenderLogs === 'function') prevRenderLogs();
+  };
+
+  const prevExportCSV = window.exportActiveLogCSV;
+  window.exportActiveLogCSV = function () {
+    if (typeof activeLogTab !== 'undefined' && activeLogTab === 'spouse-credit') {
+      const lines = [['ID', 'Date', 'Type', 'Method_Or_Item', 'Amount', 'Reference', 'Notes'].join(',')];
+      (state.spouseCredits || []).forEach(tx => {
+        const detail = tx.type === 'goods' ? `${tx.productName} (${tx.sku}kg x ${tx.qty})` : tx.method;
+        lines.push([tx.id, tx.date, tx.type, detail, tx.amount, tx.reference, tx.notes].map(escapeCSVCell).join(','));
+      });
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'prodflow_spouse_account.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Exported prodflow_spouse_account.csv');
+      return;
+    }
+    if (typeof prevExportCSV === 'function') prevExportCSV();
+  };
+
+  injectSpouseCreditUI();
+  updateSpouseCreditBadge();
+})();
+</script>
 </body>
 </html>
