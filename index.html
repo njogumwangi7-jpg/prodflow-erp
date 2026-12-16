@@ -12,6 +12,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <style>
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -991,7 +992,22 @@
                         </button>
                     </div>
                 </div>
-
+<!-- OCR Receipt / Delivery Note Scanner -->
+<div class="p-3.5 rounded-2xl bg-stone-100/90 border border-stone-200 space-y-2.5">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="flex items-center gap-2">
+      <i class="fa-solid fa-camera text-emerald-700"></i>
+      <span class="text-xs font-black text-stone-800">Scan Paper Receipt / Delivery Note (OCR)</span>
+    </div>
+    <label class="tactile-btn cursor-pointer px-3 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5">
+      <i class="fa-solid fa-expand"></i>
+      <span>Take Photo / Upload Image</span>
+      <input id="grn-ocr-input" type="file" accept="image/*" capture="environment" onchange="handleGrnOcrScan(event)" class="hidden">
+    </label>
+  </div>
+  <div id="grn-ocr-status" class="hidden text-[11px] font-bold text-emerald-800"></div>
+  <textarea id="grn-ocr-raw-text" rows="3" class="hidden w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-[11px] font-mono text-stone-700" placeholder="Scanned receipt text will appear here..."></textarea>
+</div>
                 <div id="grn-lines-container" class="space-y-2.5"></div>
 
                 <div id="grn-order-summary" class="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 text-xs flex flex-wrap items-center justify-between gap-3"></div>
@@ -6958,5 +6974,103 @@
     if (document.readyState !== 'loading') injectScannerUi();
 })();
 </script>
+    // ==========================================
+// OCR RECEIPT & ORDER SCANNER (TESSERACT.JS)
+// ==========================================
+async function handleGrnOcrScan(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+
+  const statusEl = document.getElementById('grn-ocr-status');
+  const rawBox = document.getElementById('grn-ocr-raw-text');
+  statusEl.classList.remove('hidden');
+  statusEl.textContent = 'Scanning image text... (this takes 3–8 seconds)';
+
+  try {
+    const worker = await Tesseract.createWorker('eng');
+    const { data: { text } } = await worker.recognize(file);
+    await worker.terminate();
+
+    rawBox.value = text.trim();
+    rawBox.classList.remove('hidden');
+
+    const matchedCount = parseOcrTextIntoGrnLines(text);
+    statusEl.textContent = matchedCount > 0
+      ? `Scan complete: Matched ${matchedCount} item(s) into order lines. Review quantities & prices below.`
+      : 'Scan complete: Could not auto-match item names. Check the scanned text box above and add lines manually.';
+    showToast(`OCR extracted ${matchedCount} matching line(s)`);
+  } catch (err) {
+    console.error('OCR Error:', err);
+    statusEl.textContent = 'Failed to scan image. Try a clearer, well-lit photo.';
+    showToast('OCR scan failed');
+  } finally {
+    event.target.value = '';
+  }
+}
+
+function parseOcrTextIntoGrnLines(rawText) {
+  const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  let added = 0;
+
+  // Try to detect supplier name from top 3 lines
+  const supplierInput = document.getElementById('grn-supplier');
+  if (supplierInput && !supplierInput.value.trim() && lines.length > 0) {
+    const headerCandidate = lines.slice(0, 3).find(l => l.length > 3 && !/receipt|invoice|tax|date|tel/i.test(l));
+    if (headerCandidate) supplierInput.value = headerCandidate.slice(0, 50);
+  }
+
+  lines.forEach(line => {
+    const lower = line.toLowerCase();
+    // Extract numbers on the line (e.g., qty and unit cost / total)
+    const numbers = (line.match(/\d+(?:,\d{3})*(?:\.\d+)?/g) || [])
+      .map(n => parseFloat(n.replace(/,/g, '')))
+      .filter(n => Number.isFinite(n) && n > 0);
+
+    // 1. Match against Raw Materials
+    const matchedMat = state.materials.find(m => {
+      const mName = m.name.toLowerCase();
+      const firstWord = mName.split(/[\s(]+/)[0];
+      return lower.includes(mName) || (firstWord.length >= 4 && lower.includes(firstWord));
+    });
+
+    if (matchedMat) {
+      const qty = numbers[0] || 1;
+      const unitCost = numbers.length >= 2 ? numbers[1] : matchedMat.cost;
+      addGrnLine('material', {
+        itemId: matchedMat.id,
+        qty,
+        unitCost
+      });
+      added++;
+      return;
+    }
+
+    // 2. Match against Printed Bags (e.g., "Layers 20kg bag")
+    if (lower.includes('bag') || lower.includes('sack')) {
+      const matchedProd = state.products.find(p => {
+        const words = p.name.toLowerCase().split(/\s+/).filter(w => w.length >= 4 && w !== 'mash' && w !== 'feed');
+        return words.some(w => lower.includes(w));
+      });
+      const detectedSku = SKU_SIZES.find(sz => new RegExp(`\\b${sz}\\s*kg\\b`, 'i').test(lower)) || 20;
+
+      if (matchedProd) {
+        const qty = numbers.find(n => n !== detectedSku) || 10;
+        const unitCost = matchedProd.bags?.[detectedSku]?.cost || 0;
+        addGrnLine('bag', {
+          productId: matchedProd.id,
+          sku: detectedSku,
+          qty,
+          unitCost
+        });
+        added++;
+      }
+    }
+  });
+
+  if (added > 0 && typeof refreshFullOrderPreview === 'function') {
+    refreshFullOrderPreview();
+  }
+  return added;
+}
 </body>
 </html>
