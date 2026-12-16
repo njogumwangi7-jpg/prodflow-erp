@@ -6600,5 +6600,363 @@
 </div>
 
 <script>
+    <!-- ========================================== -->
+<!-- PRODFlow ERP: AI INVOICE SCANNER SCRIPT     -->
+<!-- ========================================== -->
+<script>
+(() => {
+    const DEFAULT_SCAN_ENDPOINT = 'http://localhost:3000/api/scan-invoice';
+    let scannedInvoiceMeta = { supplier: '', fee: 0, notes: '' };
+    let scannedInvoiceItems = [];
+
+    function injectScannerUi() {
+        // 1. Add "Scan Invoice (AI)" button into #full-order-modal line actions
+        const grnModal = document.getElementById('full-order-modal');
+        if (grnModal && !document.getElementById('open-ai-invoice-scan-btn')) {
+            const addBagBtn = grnModal.querySelector('button[onclick*="addGrnLine(\'bag\')"]');
+            const actionParent = addBagBtn ? addBagBtn.parentElement : null;
+            if (actionParent) {
+                const scanBtn = document.createElement('button');
+                scanBtn.id = 'open-ai-invoice-scan-btn';
+                scanBtn.type = 'button';
+                scanBtn.className = 'tactile-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-2xs';
+                scanBtn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> Scan Invoice (AI)';
+                scanBtn.onclick = () => openInvoiceScannerModal();
+                actionParent.appendChild(scanBtn);
+            }
+        }
+
+        // 2. Inject scanner modal if not already present
+        if (!document.getElementById('invoice-scanner-modal')) {
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML = `
+                <div id="invoice-scanner-modal" class="fixed inset-0 z-50 hidden modal-backdrop bg-stone-950/50 items-center justify-center p-3 sm:p-4">
+                    <div class="bg-white rounded-3xl border border-stone-200 w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+                        <div class="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-indigo-50/80">
+                            <div>
+                                <h3 class="text-base font-black text-stone-900 flex items-center gap-2">
+                                    <i class="fa-solid fa-wand-magic-sparkles text-indigo-600"></i>
+                                    <span>AI Supplier Invoice Scanner</span>
+                                </h3>
+                                <p class="text-xs text-stone-500">Upload a clear invoice photo or PDF, review lines &amp; skipped items, then load into GRN</p>
+                            </div>
+                            <button type="button" id="ai-close-scanner-btn" class="w-9 h-9 rounded-full bg-white border border-stone-200 text-stone-500 hover:text-stone-800 flex items-center justify-center">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+
+                        <div class="p-5 overflow-y-auto space-y-4 flex-1">
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div class="sm:col-span-2">
+                                    <label class="block text-xs font-extrabold text-stone-700 mb-1">OCR Backend Endpoint</label>
+                                    <input id="ai-scan-endpoint" type="text" value="${DEFAULT_SCAN_ENDPOINT}" class="w-full px-3 py-2 rounded-xl border border-stone-200 text-xs font-mono">
+                                </div>
+                                <div class="flex items-end">
+                                    <label class="w-full tactile-btn px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold text-center cursor-pointer">
+                                        <i class="fa-solid fa-camera mr-1"></i> Upload Photo / PDF
+                                        <input id="ai-invoice-file-input" type="file" accept="image/*,application/pdf" class="hidden">
+                                    </label>
+                                </div>
+                            </div>
+
+                            <label class="flex items-center gap-2 text-xs font-bold text-stone-700 cursor-pointer select-none">
+                                <input id="ai-auto-create-missing-mats" type="checkbox" checked class="w-4 h-4 rounded accent-indigo-600">
+                                <span>Auto-create missing raw materials if an invoice item is not yet in Materials</span>
+                            </label>
+
+                            <div id="ai-scan-status" class="p-3 rounded-2xl bg-stone-50 border border-stone-200 text-xs font-bold text-stone-600">
+                                Choose an invoice photo or PDF to extract supplier details and line items.
+                            </div>
+
+                            <div id="ai-scan-review-area" class="space-y-2.5"></div>
+                        </div>
+
+                        <div class="px-5 py-3.5 border-t border-stone-100 bg-stone-50 flex items-center justify-end gap-2">
+                            <button type="button" id="ai-cancel-scanner-btn" class="px-4 py-2 rounded-xl bg-white border border-stone-200 text-xs font-bold text-stone-700">Cancel</button>
+                            <button type="button" id="ai-apply-grn-btn" disabled class="tactile-btn px-5 py-2 rounded-xl bg-emerald-600 disabled:bg-stone-300 text-white text-xs font-black">
+                                Load Delivered Lines into GRN
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(wrapper.firstElementChild);
+
+            document.getElementById('ai-close-scanner-btn').addEventListener('click', closeInvoiceScannerModal);
+            document.getElementById('ai-cancel-scanner-btn').addEventListener('click', closeInvoiceScannerModal);
+            document.getElementById('ai-invoice-file-input').addEventListener('change', (e) => {
+                const file = e.target.files && e.target.files[0];
+                if (file) runInvoiceOCR(file);
+            });
+            document.getElementById('ai-apply-grn-btn').addEventListener('click', applyScannedInvoiceToGrn);
+        }
+    }
+
+    function openInvoiceScannerModal() {
+        injectScannerUi();
+        scannedInvoiceMeta = { supplier: '', fee: 0, notes: '' };
+        scannedInvoiceItems = [];
+        const fileInp = document.getElementById('ai-invoice-file-input');
+        if (fileInp) fileInp.value = '';
+        document.getElementById('ai-scan-review-area').innerHTML = '';
+        document.getElementById('ai-scan-status').textContent = 'Choose an invoice photo or PDF to extract supplier details and line items.';
+        document.getElementById('ai-apply-grn-btn').disabled = true;
+        const modal = document.getElementById('invoice-scanner-modal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    }
+
+    function closeInvoiceScannerModal() {
+        const modal = document.getElementById('invoice-scanner-modal');
+        if (!modal) return;
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+
+    function findMatchingMaterialId(desc) {
+        const d = String(desc || '').toLowerCase();
+        if (!d || !Array.isArray(window.state?.materials)) return '';
+        const exact = window.state.materials.find(m => d.includes(String(m.name || '').trim().toLowerCase()));
+        if (exact) return exact.id;
+        const tokenMatch = window.state.materials.find(m =>
+            String(m.name || '').toLowerCase().split(/\s+/).some(w => w.length > 3 && d.includes(w))
+        );
+        return tokenMatch ? tokenMatch.id : '';
+    }
+
+    function cleanMaterialNameFromDesc(desc) {
+        return String(desc || 'Imported Feed Item')
+            .replace(/\b(5|10|20|25|50|70)\s*kg\b/gi, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim() || 'Imported Feed Item';
+    }
+
+    async function runInvoiceOCR(file) {
+        const endpoint = (document.getElementById('ai-scan-endpoint')?.value || DEFAULT_SCAN_ENDPOINT).trim();
+        const statusEl = document.getElementById('ai-scan-status');
+        statusEl.textContent = Scanning "${file.name}"...;
+
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            const res = await fetch(endpoint, { method: 'POST', body: formData });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'OCR request failed');
+
+            scannedInvoiceMeta = {
+                supplier: String(data.supplier_name || '').trim(),
+                fee: Math.max(0, Number(data.delivery_fee) || 0),
+                notes: [
+                    data.invoice_number ? Inv #${data.invoice_number} : '',
+                    data.invoice_date || '',
+                    data.notes || ''
+                ].filter(Boolean).join(' · ')
+            };
+
+            const rawItems = Array.isArray(data.items) ? data.items : [];
+            scannedInvoiceItems = rawItems.map((it, idx) => {
+                const packKg = Math.max(1, Number(it.pack_size_kg) || 1);
+                const qty = Math.max(0, Number(it.quantity) || 0);
+                const unitPrice = Math.max(0, Number(it.unit_price) || 0);
+                const matchedId = findMatchingMaterialId(it.raw_description);
+                return {
+                    id: scan-row-${idx},
+                    rawDesc: String(it.raw_description || Item ${idx + 1}),
+                    cleanName: cleanMaterialNameFromDesc(it.raw_description || Item ${idx + 1}),
+                    matchedMaterialId: matchedId,
+                    createNewMaterial: !matchedId,
+                    packSize: packKg,
+                    qty,
+                    unitPrice,
+                    delivered: it.delivered !== false,
+                    statusNote: String(it.status_note || '')
+                };
+            });
+
+            statusEl.textContent = Extracted ${scannedInvoiceItems.length} item(s)${scannedInvoiceMeta.supplier ? ` from ${scannedInvoiceMeta.supplier} : ''}. Review lines below before loading into GRN.`;
+            renderScannedReviewRows();
+        } catch (err) {
+            statusEl.textContent = Error: ${err.message};
+        }
+    }
+
+    function renderScannedReviewRows() {
+        const area = document.getElementById('ai-scan-review-area');
+        const applyBtn = document.getElementById('ai-apply-grn-btn');
+        const autoCreate = !!(document.getElementById('ai-auto-create-missing-mats')?.checked);
+        const mats = Array.isArray(window.state?.materials) ? window.state.materials : [];
+
+        if (!scannedInvoiceItems.length) {
+            area.innerHTML = '';
+            applyBtn.disabled = true;
+            return;
+        }
+
+        const matOptionsHtml = <option value="__NEW__">+ Create New Raw Material</option> +
+            mats.map(m => <option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.unit)})</option>).join('');
+
+        area.innerHTML = scannedInvoiceItems.map((row, idx) => `
+            <div class="p-3 rounded-2xl border ${row.delivered ? 'border-stone-200 bg-white' : 'border-rose-200 bg-rose-50/70 opacity-75'} grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs">
+                <div class="sm:col-span-2 flex items-center gap-1.5">
+                    <input type="checkbox" ${row.delivered ? 'checked' : ''} data-scan-idx="${idx}" data-field="delivered" class="w-4 h-4 accent-emerald-600">
+                    <span class="font-extrabold ${row.delivered ? 'text-emerald-800' : 'text-rose-700'}">${row.delivered ? 'Deliver' : 'Skip'}</span>
+                </div>
+                <div class="sm:col-span-3">
+                    <div class="font-bold text-stone-900 truncate" title="${escapeHtml(row.rawDesc)}">${escapeHtml(row.rawDesc)}</div>
+                    ${row.statusNote ? <div class="text-[10px] font-bold text-rose-700">${escapeHtml(row.statusNote)}</div> : ''}
+                </div>
+                <div class="sm:col-span-3">
+                    <select data-scan-idx="${idx}" data-field="materialSelect" class="w-full px-2 py-1.5 rounded-xl border border-stone-200 bg-white text-xs font-bold">
+                        ${matOptionsHtml}
+                    </select>
+                </div>
+                <div class="sm:col-span-1">
+                    <input type="number" min="1" step="any" value="${row.packSize}" data-scan-idx="${idx}" data-field="packSize" title="Pack size (kg)" class="w-full px-1.5 py-1.5 rounded-xl border border-stone-200 text-xs font-bold text-center tabular-nums">
+                </div>
+                <div class="sm:col-span-1">
+                    <input type="number" min="0" step="any" value="${row.qty}" data-scan-idx="${idx}" data-field="qty" title="Bags/Qty" class="w-full px-1.5 py-1.5 rounded-xl border border-stone-200 text-xs font-extrabold text-center tabular-nums">
+                </div>
+                <div class="sm:col-span-2">
+                    <input type="number" min="0" step="any" value="${row.unitPrice}" data-scan-idx="${idx}" data-field="unitPrice" title="Price per bag/unit" class="w-full px-2 py-1.5 rounded-xl border border-stone-200 text-xs font-extrabold tabular-nums">
+                </div>
+            </div>
+        `).join('');
+
+        area.querySelectorAll('select[data-field="materialSelect"]').forEach((sel) => {
+            const idx = Number(sel.dataset.scanIdx);
+            const row = scannedInvoiceItems[idx];
+            if (!row) return;
+            if (row.matchedMaterialId && mats.some(m => m.id === row.matchedMaterialId)) {
+                sel.value = row.matchedMaterialId;
+            } else {
+                sel.value = autoCreate ? '_NEW' : (mats[0]?.id || 'NEW_');
+            }
+        });
+
+        area.querySelectorAll('[data-scan-idx]').forEach((el) => {
+            const idx = Number(el.dataset.scanIdx);
+            const field = el.dataset.field;
+            if (field === 'delivered') {
+                el.addEventListener('change', () => {
+                    scannedInvoiceItems[idx].delivered = el.checked;
+                    renderScannedReviewRows();
+                });
+            } else if (field === 'materialSelect') {
+                el.addEventListener('change', () => {
+                    if (el.value === '_NEW_') {
+                        scannedInvoiceItems[idx].matchedMaterialId = '';
+                        scannedInvoiceItems[idx].createNewMaterial = true;
+                    } else {
+                        scannedInvoiceItems[idx].matchedMaterialId = el.value;
+                        scannedInvoiceItems[idx].createNewMaterial = false;
+                    }
+                });
+            } else if (field === 'packSize') {
+                el.addEventListener('input', () => {
+                    scannedInvoiceItems[idx].packSize = Math.max(1, Number(el.value) || 1);
+                });
+            } else if (field === 'qty') {
+                el.addEventListener('input', () => {
+                    scannedInvoiceItems[idx].qty = Math.max(0, Number(el.value) || 0);
+                    updateApplyButtonState();
+                });
+            } else if (field === 'unitPrice') {
+                el.addEventListener('input', () => {
+                    scannedInvoiceItems[idx].unitPrice = Math.max(0, Number(el.value) || 0);
+                });
+            }
+        });
+
+        updateApplyButtonState();
+    }
+
+    function updateApplyButtonState() {
+        const btn = document.getElementById('ai-apply-grn-btn');
+        if (btn) {
+            btn.disabled = !scannedInvoiceItems.some(r => r.delivered && Number(r.qty) > 0);
+        }
+    }
+
+    function applyScannedInvoiceToGrn() {
+        const autoCreate = !!(document.getElementById('ai-auto-create-missing-mats')?.checked);
+        const activeRows = scannedInvoiceItems.filter(r => r.delivered && Number(r.qty) > 0);
+        if (!activeRows.length) return;
+
+        if (scannedInvoiceMeta.supplier) {
+            const supInput = document.getElementById('grn-supplier');
+            if (supInput) supInput.value = scannedInvoiceMeta.supplier;
+        }
+        if (scannedInvoiceMeta.fee > 0) {
+            const feeInput = document.getElementById('grn-delivery-fee');
+            if (feeInput) feeInput.value = String(scannedInvoiceMeta.fee);
+        }
+        if (scannedInvoiceMeta.notes) {
+            const notesInput = document.getElementById('grn-notes');
+            if (notesInput) notesInput.value = scannedInvoiceMeta.notes;
+        }
+
+        let createdMaterialsCount = 0;
+        const resolvedRows = activeRows.map((row) => {
+            let matId = row.matchedMaterialId;
+            if ((!matId || row.createNewMaterial) && autoCreate && Array.isArray(window.state?.materials)) {
+                const existingByName = window.state.materials.find(
+                    m => String(m.name || '').trim().toLowerCase() === row.cleanName.toLowerCase()
+                );
+                if (existingByName) {
+                    matId = existingByName.id;
+                } else {
+                    const newMat = {
+                        id: mat-${Date.now()}-${Math.random().toString(36).slice(2, 6)},
+                        name: row.cleanName,
+                        category: 'Feed Ingredient',
+                        unit: 'kg',
+                        cost: row.packSize > 1 ? Number((row.unitPrice / row.packSize).toFixed(4)) : row.unitPrice,
+                        stock: 0,
+                        minStock: 50,
+                        supplier: scannedInvoiceMeta.supplier || '',
+                        isDemo: false
+                    };
+                    window.state.materials.push(newMat);
+                    matId = newMat.id;
+                    createdMaterialsCount++;
+                }
+            }
+            return { ...row, matId: matId || (window.state?.materials?.[0]?.id || '') };
+        });
+
+        const linesContainer = document.getElementById('grn-lines-container');
+        if (linesContainer && typeof window.addGrnLine === 'function') {
+            linesContainer.innerHTML = '';
+            resolvedRows.forEach((r) => {
+                window.addGrnLine('material', r.matId, 20, r.qty, r.unitPrice);
+                const lastLine = linesContainer.lastElementChild;
+                const packInput = lastLine ? lastLine.querySelector('.grn-pack-size-input') : null;
+                if (packInput) packInput.value = String(r.packSize);
+            });
+            if (typeof window.refreshFullOrderPreview === 'function') {
+                window.refreshFullOrderPreview();
+            }
+        }
+
+        if (createdMaterialsCount > 0 && typeof window.saveState === 'function') {
+            window.saveState();
+            if (typeof window.renderMaterials === 'function') window.renderMaterials();
+        }
+
+        closeInvoiceScannerModal();
+        if (typeof window.showToast === 'function') {
+            window.showToast(
+                createdMaterialsCount > 0
+                    ? Loaded ${resolvedRows.length} line(s) & created ${createdMaterialsCount} new material(s)
+                    : Loaded ${resolvedRows.length} delivered line(s) into GRN
+            );
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', injectScannerUi);
+    if (document.readyState !== 'loading') injectScannerUi();
+})();
+</script>
 </body>
 </html>
